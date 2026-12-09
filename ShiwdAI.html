@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#03050b">
+<title>SHIWDNUX AI</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo">SHIWDNUX <span>AI</span></div>
+  <div class="status">● AI SYSTEM ONLINE</div>
+</header>
+
+<main id="chat">
+  <div class="welcome" id="welcome">
+    <h1>SHIWDNUX AI</h1>
+    <p>Your intelligent AI assistant for coding, development, education, research and everyday questions.</p>
+    <p class="small">Powered by Groq API</p>
+  </div>
+</main>
+
+<div class="toolbar">
+  <select id="mode" aria-label="Chat mode">
+    <option value="normal">Normal Mode</option>
+    <option value="code">Code Model (Developer Mode)</option>
+  </select>
+  <button id="newChat">New Chat</button>
+  <button id="historyBtn">History</button>
+  <button id="memoryBtn">Top 10 Memory</button>
+  <button id="exportBtn">Export Chat</button>
+  <button id="fileBtn">File Studio</button>
+  <button id="settingsBtn">API Settings</button>
+  <input id="files" type="file" multiple>
+</div>
+
+<div id="composer">
+  <textarea id="prompt" placeholder="Ask SHIWDNUX AI anything..." aria-label="Message"></textarea>
+  <button id="send">Send</button>
+</div>
+
+<div class="small footer-note">AI can make mistakes. Verify important information.</div>
+
+<div class="modal-backdrop" id="settingsModal">
+  <section class="settings">
+    <div class="settings-title"><h2>API SETTINGS</h2><button id="closeSettings" class="close">✕</button></div>
+    <label for="apiKey" value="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">Groq API Key</label>
+    <input id="apiKey" type="password" placeholder="Paste your Groq API key">
+    <label for="apiUrl">API URL</label>
+    <input id="apiUrl" value="https://api.groq.com/openai/v1/chat/completions">
+    <label for="modelName">Model</label>
+    <input id="modelName" value="openai/gpt-oss-120b">
+    <p class="small">The key is saved in this device's browser storage. Do not publish an APK containing a personal API key.</p>
+    <div class="settings-actions">
+      <button id="removeKey" class="muted-btn">Remove Key</button>
+      <button id="saveSettings" class="save-btn">Save Settings</button>
+    </div>
+  </section>
+</div>
+<script>
+const DEFAULT_URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_MODEL = "openai/gpt-oss-120b";
+const $ = id => document.getElementById(id);
+
+const chatBox = $("chat");
+const promptBox = $("prompt");
+let messages = [];
+let conversations = JSON.parse(localStorage.getItem("shiwdnux_history") || "[]");
+let memories = JSON.parse(localStorage.getItem("shiwdnux_memory") || "[]");
+let busy = false;
+
+function getSettings(){
+  return {
+    key: localStorage.getItem("shiwdnux_groq_key") || "",
+    url: localStorage.getItem("shiwdnux_api_url") || DEFAULT_URL,
+    model: localStorage.getItem("shiwdnux_model") || DEFAULT_MODEL
+  };
+}
+function saveData(){
+  localStorage.setItem("shiwdnux_history", JSON.stringify(conversations));
+  localStorage.setItem("shiwdnux_memory", JSON.stringify(memories.slice(-10)));
+}
+function escapeHTML(text){
+  return String(text).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function renderText(text){
+  // Escape HTML first, then apply simple fenced-code formatting.
+  const escaped = escapeHTML(text);
+  return escaped.replace(/```([\s\S]*?)```/g, (_, code) => "<pre><code>"+code+"</code></pre>").replace(/\n/g,"<br>");
+}
+function addMessage(role,text){
+  $("welcome")?.remove();
+  const div = document.createElement("div");
+  div.className = "message " + (role === "user" ? "user" : "assistant");
+  div.innerHTML = "<b>" + (role === "user" ? "YOU" : "SHIWDNUX AI") + "</b><br>" + renderText(text);
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+  return div;
+}
+function setBusy(value){
+  busy = value;
+  $("send").disabled = value;
+  $("send").textContent = value ? "Wait..." : "Send";
+}
+function openSettings(){
+  const s = getSettings();
+  $("apiKey").value = s.key;
+  $("apiUrl").value = s.url;
+  $("modelName").value = s.model;
+  $("settingsModal").classList.add("open");
+}
+function closeSettings(){ $("settingsModal").classList.remove("open"); }
+
+async function sendMessage(){
+  const text = promptBox.value.trim();
+  if(!text || busy) return;
+  const cfg = getSettings();
+  if(!cfg.key){
+    addMessage("assistant","Add your Groq API key in API Settings before sending a message.");
+    openSettings();
+    return;
+  }
+
+  const mode = $("mode").value;
+  const systemPrompt = mode === "code"
+    ? "You are SHIWDNUX AI Developer Mode. Focus on programming. Give complete working code, filenames, and clear mobile-friendly instructions. Use fenced code blocks."
+    : "You are SHIWDNUX AI, a helpful intelligent assistant. Answer clearly, accurately, and concisely.";
+
+  promptBox.value = "";
+  messages.push({role:"user",content:text});
+  addMessage("user",text);
+  const loading = addMessage("assistant","SHIWDNUX AI is thinking...");
+  setBusy(true);
+
+  try{
+    const response = await fetch(cfg.url,{
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Bearer "+cfg.key},
+      body:JSON.stringify({
+        model:cfg.model,
+        messages:[{role:"system",content:systemPrompt},...messages],
+        temperature:mode === "code" ? 0.2 : 0.7,
+        max_tokens:4096,
+        stream:false
+      })
+    });
+    const data = await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(data?.error?.message || "API request failed (HTTP "+response.status+").");
+    const answer = data?.choices?.[0]?.message?.content;
+    if(typeof answer !== "string" || !answer.trim()) throw new Error("No AI response received.");
+    messages.push({role:"assistant",content:answer});
+    loading.remove();
+    addMessage("assistant",answer);
+    conversations.push({date:new Date().toLocaleString(),question:text,answer});
+    memories.push({date:new Date().toLocaleDateString(),content:text.slice(0,180)});
+    memories = memories.slice(-10);
+    saveData();
+  }catch(error){
+    loading.textContent = "ERROR: " + error.message + "\n\nCheck API key, internet, model and endpoint. If the WebView reports CORS, use an HTTPS backend proxy; browser code cannot safely bypass CORS.";
+    messages.pop();
+  }finally{setBusy(false);}
+}
+
+function newChat(){
+  if(messages.length) conversations.push({date:new Date().toLocaleString(),summary:messages.length+" messages",messages});
+  messages=[];
+  chatBox.innerHTML='<div class="welcome" id="welcome"><h1>SHIWDNUX AI</h1><p>New conversation started.</p><p class="small">Powered by Groq API</p></div>';
+  saveData();
+}
+function showHistory(){
+  if(!conversations.length){alert("No conversation history yet.");return;}
+  alert(conversations.slice(-20).map((x,i)=>(i+1)+". "+(x.date||"Saved chat")+"\n"+(x.question||x.summary||"Conversation")).join("\n\n"));
+}
+function showMemory(){
+  if(!memories.length){alert("No memory records yet.");return;}
+  alert(memories.map((x,i)=>(i+1)+". "+x.date+"\n"+x.content).join("\n\n"));
+}
+function downloadFile(name,content,type){
+  const blob=new Blob([content],{type});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");a.href=url;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function downloadChat(){
+  const content=messages.map(m=>m.role.toUpperCase()+":\n"+m.content).join("\n\n");
+  downloadFile("shiwdnux-chat.txt",content,"text/plain");
+}
+function handleFiles(event){
+  const selected=Array.from(event.target.files||[]);
+  if(!selected.length)return;
+  selected.forEach(file=>{
+    const reader=new FileReader();
+    reader.onload=()=>{promptBox.value += "\n\n[File: "+file.name+"]\n"+String(reader.result||"");};
+    reader.onerror=()=>addMessage("assistant","Could not read file: "+file.name);
+    reader.readAsText(file);
+  });
+  alert("File content will be added to the message box when loading finishes. Review it before sending.");
+  event.target.value="";
+}
+
+$("send").addEventListener("click",sendMessage);
+$("newChat").addEventListener("click",newChat);
+$("historyBtn").addEventListener("click",showHistory);
+$("memoryBtn").addEventListener("click",showMemory);
+$("exportBtn").addEventListener("click",downloadChat);
+$("fileBtn").addEventListener("click",()=>$("files").click());
+$("files").addEventListener("change",handleFiles);
+$("settingsBtn").addEventListener("click",openSettings);
+$("closeSettings").addEventListener("click",closeSettings);
+$("saveSettings").addEventListener("click",()=>{
+  const key=$("apiKey").value.trim();
+  const url=$("apiUrl").value.trim()||DEFAULT_URL;
+  const model=$("modelName").value.trim()||DEFAULT_MODEL;
+  if(key)localStorage.setItem("shiwdnux_groq_key",key);
+  else localStorage.removeItem("shiwdnux_groq_key");
+  localStorage.setItem("shiwdnux_api_url",url);
+  localStorage.setItem("shiwdnux_model",model);
+  closeSettings();
+});
+$("removeKey").addEventListener("click",()=>{
+  localStorage.removeItem("shiwdnux_groq_key");
+  $("apiKey").value="";
+});
+$("settingsModal").addEventListener("click",e=>{if(e.target===$("settingsModal"))closeSettings();});
+promptBox.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage();}
+});
+
+
+
+
+</script>
+
+<style type="text/css">
+
+*{box-sizing:border-box}
+body{margin:0;background:#03050b;color:#eaf4ff;font-family:Arial,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header{padding:16px;border-bottom:1px solid #123b60;display:flex;justify-content:space-between;align-items:center;background:#060b15;flex-shrink:0}
+.logo{font-size:21px;font-weight:bold;color:#40baff}.logo span{color:#fff}
+.status{font-size:11px;color:#55e6a5;white-space:nowrap}
+main{flex:1;overflow:auto;padding:15px;min-height:0}
+.welcome{text-align:center;margin:45px auto;max-width:500px}
+.welcome h1{color:#42baff;text-shadow:0 0 20px #087bff}
+.welcome p{color:#91a9c2;line-height:1.6}
+.message{max-width:850px;margin:12px auto;padding:14px;border:1px solid #153b5d;border-radius:12px;background:#081321;line-height:1.6;overflow-wrap:anywhere}
+.user{border-color:#1266a1;background:#0b1b2b}
+.message pre{background:#020711;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+.message code{color:#70d5ff}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;padding:10px;border-top:1px solid #123b60;background:#060b15}
+button,select{background:#0c2035;color:#dff4ff;border:1px solid #17649a;border-radius:8px;padding:10px;cursor:pointer}
+button:hover,select:focus{background:#123b5b}
+button:disabled{opacity:.5;cursor:wait}
+#composer{display:flex;gap:8px;padding:12px;background:#060b15;border-top:1px solid #123b60;flex-shrink:0}
+textarea{flex:1;resize:none;min-height:48px;max-height:130px;padding:14px;background:#081321;color:white;border:1px solid #17649a;border-radius:10px;outline:none;font-size:15px}
+textarea:focus{border-color:#40baff}
+#send{background:#0879c8;font-weight:bold;min-width:75px}
+#files{display:none}
+.small{font-size:12px;color:#829bb5}
+.footer-note{text-align:center;padding:5px 10px 8px;background:#060b15}
+.modal-backdrop{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;padding:16px;z-index:5}
+.modal-backdrop.open{display:flex}
+.settings{width:min(100%,460px);background:#081321;border:1px solid #17649a;border-radius:14px;padding:18px;box-shadow:0 0 35px #087bff22}
+.settings-title{display:flex;align-items:center;justify-content:space-between}
+.settings-title h2{font-size:17px;color:#42baff;letter-spacing:1px}
+.close{padding:7px 10px}
+.settings label{display:block;margin:13px 0 6px;color:#a9c9e5;font-size:12px}
+.settings input{width:100%;padding:12px;background:#020711;border:1px solid #17649a;border-radius:8px;color:#eaf4ff;outline:none}
+.settings .small{line-height:1.5;margin-top:12px}
+.settings-actions{display:flex;gap:8px;margin-top:15px}
+.settings-actions button{flex:1}
+.save-btn{background:#0879c8}
+.muted-btn{background:#17283a}
+@media(max-width:520px){header{padding:13px}.logo{font-size:18px}.status{font-size:9px}.toolbar button,.toolbar select{font-size:11px;padding:9px 8px}.toolbar{gap:6px}}
+
+
+</style>
+</body>
+</html>
